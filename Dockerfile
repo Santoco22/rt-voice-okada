@@ -41,4 +41,6 @@ RUN mkdir -p model_dir
 
 COPY runpod_handler.py /runpod_handler.py
 WORKDIR /
-CMD ["python3", "/runpod_handler.py"]
+# -u = unbuffered stdout/stderr so handler logs (incl. the "ready: ws://ip:port" line)
+# stream to the RunPod console in real time instead of buffering until exit.
+CMD ["python3", "-u", "/runpod_handler.py"]
