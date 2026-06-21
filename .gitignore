@@ -1,0 +1,12 @@
+# secrets never belong in this repo (they live as RunPod endpoint env vars / on the VPS)
+*.env
+.env
+*token*
+*authkey*
+*.key
+
+# python / runtime junk
+__pycache__/
+*.pyc
+upload_dir/
+*.log

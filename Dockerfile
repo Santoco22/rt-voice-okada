@@ -26,18 +26,22 @@ WORKDIR /voice-changer/server
 
 RUN pip3 install --no-cache-dir -r requirements.txt
 RUN pip3 install --no-cache-dir runpod psutil
-# CRITICAL, install LAST so it wins: okada's old librosa 0.9.1 imports `pkg_resources`,
-# which setuptools removed in v81+. Without this the server crashes on boot with
-# "ModuleNotFoundError: No module named 'pkg_resources'".
+# CRITICAL: okada's old librosa 0.9.1 imports `pkg_resources` (removed in setuptools 81+).
 RUN pip3 install --no-cache-dir "setuptools<81"
 
-# Bake okada's sample voices into model_dir AT BUILD TIME using okada's own downloader.
-# This registers usable RVC slots (slot 0 = a generic voice) so the worker boots ready to
-# convert -- needed for latency testing. Because model_dir then exists in the image, the
-# runtime boot SKIPS the slow/flaky HF sample download (fast cold start). Replace slot 0 with
-# the user's trained voice later (drop it in model_dir or mount a network volume).
-RUN python3 -c "from downloader.SampleDownloader import downloadInitialSamples; downloadInitialSamples('production', 'model_dir')" \
-    && echo "=== baked model_dir ===" && ls -la model_dir && ls -la model_dir/0 2>/dev/null
+# okada's requirements.txt OMITS deps its RVC pipeline actually needs (fairseq = the hubert /
+# content-vec embedder; pyworld + parselmouth = f0). Without them the model load fails SILENTLY
+# (slot stays -1, output is silence -- this cost a long debug). fairseq's PyPI sdist is broken
+# (missing .cpp source + version.txt), so install from git, no build isolation, older build tools.
+RUN pip3 install --no-cache-dir "cython<3.0" "setuptools<60" wheel
+RUN pip3 install --no-cache-dir "git+https://github.com/facebookresearch/fairseq.git@v0.12.2" --no-deps --no-build-isolation
+RUN pip3 install --no-cache-dir omegaconf hydra-core bitarray sacrebleu antlr4-python3-runtime \
+    pyworld praat-parselmouth ffmpeg-python av
+
+# Bake the TRAINED Ali voice (RVC v2 48k) as slot 0, with okada-auto-detected params, so every
+# worker boots ready to convert to Allison. (repo model_dir/ -> /voice-changer/server/model_dir/)
+COPY model_dir/ model_dir/
+RUN ls -la model_dir/0
 
 # OPTIONAL: bake the core weights at build time so cold-starts don't download them.
 # The first real boot auto-downloads pretrain/ (hubert_base.pt, content_vec, crepe, etc.).

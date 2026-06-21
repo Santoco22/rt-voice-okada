@@ -137,6 +137,20 @@ def start_tailscale():
         return None
 
 
+def select_model_slot(slot):
+    """Activate a model slot via okada's REST so the worker is ready-to-convert (loads the RVC
+    pipeline onto the GPU). Best-effort -- the first client inference would trigger it anyway."""
+    try:
+        subprocess.run(
+            ["curl", "-s", "-m", "30", "-F", "key=modelSlotIndex", "-F", "val=" + str(slot),
+             "http://127.0.0.1:%d/update_settings" % INTERNAL_PORT],
+            check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        print(f"[handler] selected model slot {slot} (Ali voice)")
+    except Exception as e:
+        print(f"[handler] select slot failed (non-fatal): {e}")
+
+
 def handler(job):
     global proc
     inp = job.get("input", {}) or {}
@@ -153,6 +167,9 @@ def handler(job):
     if not wait_for_port(INTERNAL_PORT, BOOT_TIMEOUT):
         proc.terminate()
         return {"error": "okada failed to start within BOOT_TIMEOUT"}
+
+    # Activate the baked Ali voice (slot 0) so the worker is ready-to-convert on first connect.
+    select_model_slot(int(os.environ.get("MODEL_SLOT", "0")))
 
     public_ip = os.environ.get("RUNPOD_PUBLIC_IP")
     public_port = os.environ.get(f"RUNPOD_TCP_PORT_{INTERNAL_PORT}")
