@@ -46,6 +46,19 @@ def _terminate(*_):
 signal.signal(signal.SIGTERM, _terminate)
 
 
+def kill_stale_okada():
+    """Warm-worker reuse: a prior job's okada may still hold the port (terminate() didn't fully
+    reap it), so the new okada fails to bind and exits in seconds (status app_exited). Kill any
+    stale instance and wait for the port to free before launching fresh."""
+    subprocess.run(["pkill", "-9", "-f", "MMVCServerSIO"], check=False)
+    for _ in range(20):
+        with socket.socket() as s:
+            s.settimeout(1)
+            if s.connect_ex(("127.0.0.1", INTERNAL_PORT)) != 0:
+                return  # port is free
+        time.sleep(0.5)
+
+
 def launch_okada():
     # PROVEN command (RTX 4090 pod, 2026-06-17). --host 0.0.0.0 is mandatory: the current
     # MMVCServerSIO.py defaults to 127.0.0.1, which is unreachable through RunPod's exposed
@@ -133,6 +146,7 @@ def handler(job):
 
     ts_ip = start_tailscale()  # best-effort, joins while okada boots below
 
+    kill_stale_okada()  # clean up any leftover okada from a prior warm-reuse job
     print(f"[handler] launching okada on :{INTERNAL_PORT}")
     proc = launch_okada()
 
