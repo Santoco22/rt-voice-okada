@@ -38,6 +38,12 @@ RUN pip3 install --no-cache-dir "git+https://github.com/facebookresearch/fairseq
 RUN pip3 install --no-cache-dir omegaconf hydra-core bitarray sacrebleu antlr4-python3-runtime \
     pyworld praat-parselmouth ffmpeg-python av
 
+# okada serves its real-time Socket.IO over uvicorn. uvicorn only enables the WebSocket
+# protocol if `websockets` is installed; without it, clients silently fall back to HTTP
+# long-polling, which DROPS real-time binary audio frames (verified 2026-06-21: only ~12/46
+# PCM chunks survived a stream). Mandatory for a usable real-time morph.
+RUN pip3 install --no-cache-dir websockets wsproto
+
 # Bake the TRAINED Ali voice (RVC v2 48k) as slot 0, with okada-auto-detected params, so every
 # worker boots ready to convert to Allison. (repo model_dir/ -> /voice-changer/server/model_dir/)
 COPY model_dir/ model_dir/
