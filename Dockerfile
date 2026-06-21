@@ -31,11 +31,13 @@ RUN pip3 install --no-cache-dir runpod psutil
 # "ModuleNotFoundError: No module named 'pkg_resources'".
 RUN pip3 install --no-cache-dir "setuptools<81"
 
-# Pre-create model_dir so okada SKIPS the slow/flaky HuggingFace sample-voice download
-# on boot (downloadInitialSamples() returns early if model_dir exists). Without this the
-# server hangs for minutes on HF CDN SSL errors before binding the port.
-# Mount your own RVC model (.pth/.onnx) here via a RunPod network volume, or COPY it in.
-RUN mkdir -p model_dir
+# Bake okada's sample voices into model_dir AT BUILD TIME using okada's own downloader.
+# This registers usable RVC slots (slot 0 = a generic voice) so the worker boots ready to
+# convert -- needed for latency testing. Because model_dir then exists in the image, the
+# runtime boot SKIPS the slow/flaky HF sample download (fast cold start). Replace slot 0 with
+# the user's trained voice later (drop it in model_dir or mount a network volume).
+RUN python3 -c "from downloader.SampleDownloader import downloadInitialSamples; downloadInitialSamples('production', 'model_dir')" \
+    && echo "=== baked model_dir ===" && ls -la model_dir && ls -la model_dir/0 2>/dev/null
 
 # OPTIONAL: bake the core weights at build time so cold-starts don't download them.
 # The first real boot auto-downloads pretrain/ (hubert_base.pt, content_vec, crepe, etc.).
