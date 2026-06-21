@@ -31,6 +31,7 @@ IDLE_TIMEOUT = int(os.environ.get("IDLE_TIMEOUT", "180"))   # no-client seconds 
 BOOT_TIMEOUT = int(os.environ.get("BOOT_TIMEOUT", "300"))   # seconds to wait for okada to listen
 FIRST_CONNECT_GRACE = int(os.environ.get("FIRST_CONNECT_GRACE", "60"))
 AUTH_TOKEN = os.environ.get("SESSION_TOKEN")               # shared secret set on the endpoint
+TS_AUTHKEY = os.environ.get("TS_AUTHKEY")                   # ephemeral tailnet key -> direct phone path
 
 proc = None
 
@@ -82,12 +83,55 @@ def has_client(port):
     return False
 
 
+def start_tailscale():
+    """Best-effort: join the user's tailnet so the phone can reach okada DIRECTLY at the
+    worker's tailnet IP, bypassing the public IP + exit-node double hop. Returns the tailnet
+    IPv4 or None. Never fatal -- the public ip:port path always remains as fallback.
+    """
+    if not TS_AUTHKEY:
+        return None
+    try:
+        os.makedirs("/var/run/tailscale", exist_ok=True)
+        os.makedirs("/var/lib/tailscale", exist_ok=True)
+        has_tun = os.path.exists("/dev/net/tun")
+        daemon = ["tailscaled",
+                  "--state=/var/lib/tailscale/tailscaled.state",
+                  "--socket=/var/run/tailscale/tailscaled.sock"]
+        if not has_tun:
+            daemon.append("--tun=userspace-networking")  # no TUN device in this container
+        subprocess.Popen(daemon, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(3)
+        hostname = "okada-" + (os.environ.get("RUNPOD_POD_ID", "") or str(int(time.time())))[:12]
+        subprocess.run(
+            ["tailscale", "up", "--authkey=" + TS_AUTHKEY, "--hostname=" + hostname,
+             "--accept-dns=false", "--accept-routes=false"],
+            timeout=40, check=False,
+        )
+        out = subprocess.run(["tailscale", "ip", "-4"], capture_output=True, text=True, timeout=10)
+        lines = [l for l in (out.stdout or "").splitlines() if l.strip()]
+        ts_ip = lines[0].strip() if lines else None
+        if ts_ip and not has_tun:
+            # userspace-networking mode: forward inbound tailnet :PORT -> local okada
+            subprocess.Popen(
+                ["tailscale", "serve", "--bg", "--tcp", str(INTERNAL_PORT),
+                 "tcp://127.0.0.1:" + str(INTERNAL_PORT)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        print(f"[tailscale] mode={'tun' if has_tun else 'userspace'} ip={ts_ip}")
+        return ts_ip
+    except Exception as e:
+        print(f"[tailscale] non-fatal failure: {e}")
+        return None
+
+
 def handler(job):
     global proc
     inp = job.get("input", {}) or {}
 
     if AUTH_TOKEN and inp.get("token") != AUTH_TOKEN:
         return {"error": "unauthorized"}
+
+    ts_ip = start_tailscale()  # best-effort, joins while okada boots below
 
     print(f"[handler] launching okada on :{INTERNAL_PORT}")
     proc = launch_okada()
@@ -107,8 +151,10 @@ def handler(job):
         "url": f"ws://{public_ip}:{public_port}",
         "ip": public_ip,
         "port": public_port,
+        "tailnet_ip": ts_ip,
+        "tailnet_url": f"ws://{ts_ip}:{INTERNAL_PORT}" if ts_ip else None,
     }
-    print(f"[handler] ready: {connection['url']}")
+    print(f"[handler] ready: public={connection['url']} tailnet={connection['tailnet_url']}")
     runpod.serverless.progress_update(job, connection)
 
     # Hold the worker open while a client is connected; scale to zero when idle.

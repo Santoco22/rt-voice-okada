@@ -11,9 +11,14 @@ ARG DEBIAN_FRONTEND=noninteractive
 # at startup and crashes with "PortAudio library not found" without them.
 RUN apt-get update && apt-get install -y \
     python3 python3-pip python3-dev \
-    git wget ffmpeg build-essential \
-    libportaudio2 portaudio19-dev \
+    git wget curl ca-certificates ffmpeg build-essential \
+    libportaudio2 portaudio19-dev iptables \
     && rm -rf /var/lib/apt/lists/*
+
+# Tailscale: lets the worker join the user's tailnet so the phone can reach okada at the
+# worker's tailnet IP directly (bypassing the public IP + exit-node hop). Started best-effort
+# in the handler when TS_AUTHKEY is set; falls back to userspace-networking if no TUN device.
+RUN curl -fsSL https://tailscale.com/install.sh | sh
 
 # --- w-okada ---
 RUN git clone --depth 1 https://github.com/w-okada/voice-changer.git /voice-changer
