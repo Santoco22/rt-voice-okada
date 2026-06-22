@@ -20,9 +20,21 @@ RUN apt-get update && apt-get install -y \
 # in the handler when TS_AUTHKEY is set; falls back to userspace-networking if no TUN device.
 RUN curl -fsSL https://tailscale.com/install.sh | sh
 
-# --- w-okada ---
-RUN git clone --depth 1 https://github.com/w-okada/voice-changer.git /voice-changer
+# --- w-okada (PINNED commit for reproducibility; master can change the wire protocol) ---
+RUN git init /voice-changer \
+    && cd /voice-changer \
+    && git remote add origin https://github.com/w-okada/voice-changer.git \
+    && git fetch --depth 1 origin f1caf8e7c39fd0d6866202be27bf142790191a51 \
+    && git checkout FETCH_HEAD
 WORKDIR /voice-changer/server
+
+# Run okada as a SINGLE uvicorn process. Upstream sets reload=True when run from source, which forks
+# a child worker under a file-watching parent. That breaks the handler's process supervision
+# (proc.poll watches the parent; kill_stale_okada's pkill misses the child still holding :18888 =>
+# the warm-reuse "app_exited") and adds instability. Force reload off so the launched process IS
+# the server, pkill works, and crash detection is real.
+RUN sed -i 's/reload=False if hasattr(sys, "_MEIPASS") else True/reload=False/' MMVCServerSIO.py \
+    && grep -n "reload=" MMVCServerSIO.py
 
 RUN pip3 install --no-cache-dir -r requirements.txt
 RUN pip3 install --no-cache-dir runpod psutil
